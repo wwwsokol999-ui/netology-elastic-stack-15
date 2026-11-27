@@ -1,0 +1,106 @@
+name: netology-elk-15
+
+x-elasticsearch: &elasticsearch
+  image: docker.elastic.co/elasticsearch/elasticsearch:8.19.26
+  environment: &elasticsearch-environment
+    cluster.name: netology-elk-15
+    discovery.seed_hosts: es-hot
+    xpack.security.enabled: "false"
+    xpack.license.self_generated.type: basic
+    ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+  mem_limit: 1536m
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS http://localhost:9200/ >/dev/null"]
+    interval: 10s
+    timeout: 5s
+    retries: 30
+
+services:
+  es-hot:
+    <<: *elasticsearch
+    environment:
+      <<: *elasticsearch-environment
+      node.name: es-hot
+      node.roles: master,data_hot,data_content,ingest
+      cluster.initial_master_nodes: es-hot
+    ports:
+      - "127.0.0.1:9200:9200"
+    volumes:
+      - es-hot-data:/usr/share/elasticsearch/data
+
+  es-warm:
+    <<: *elasticsearch
+    environment:
+      <<: *elasticsearch-environment
+      node.name: es-warm
+      node.roles: data_warm
+    depends_on:
+      es-hot:
+        condition: service_healthy
+    volumes:
+      - es-warm-data:/usr/share/elasticsearch/data
+
+  logstash:
+    image: docker.elastic.co/logstash/logstash:8.19.26
+    environment:
+      LS_JAVA_OPTS: "-Xms384m -Xmx384m"
+      PIPELINE_WORKERS: "1"
+      XPACK_MONITORING_ENABLED: "false"
+    mem_limit: 1200m
+    depends_on:
+      es-hot:
+        condition: service_healthy
+      es-warm:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - ./logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro
+      - ./template-hot.json:/usr/share/logstash/config/template-hot.json:ro
+      - ./template-warm.json:/usr/share/logstash/config/template-warm.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9600/_node/stats/pipelines/main?filter_path=pipelines.main.events | grep -q pipelines"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.19.26
+    environment:
+      NODE_OPTIONS: "--max-old-space-size=896"
+    mem_limit: 1400m
+    depends_on:
+      es-hot:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5601:5601"
+    volumes:
+      - ./kibana.yml:/usr/share/kibana/config/kibana.yml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:5601/api/status | grep -Eq 'available'"]
+      interval: 10s
+      timeout: 5s
+      retries: 45
+
+  filebeat:
+    image: docker.elastic.co/beats/filebeat:8.19.26
+    user: root
+    command: ["filebeat", "-e", "--strict.perms=false"]
+    mem_limit: 256m
+    depends_on:
+      logstash:
+        condition: service_healthy
+    volumes:
+      - ./filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - filebeat-data:/usr/share/filebeat/data
+      - type: bind
+        source: ${DOCKER_LOG_ROOT:-/var/lib/docker}/containers
+        target: /var/lib/docker/containers
+        read_only: true
+        bind:
+          create_host_path: false
+
+volumes:
+  es-hot-data:
+  es-warm-data:
+  filebeat-data:
