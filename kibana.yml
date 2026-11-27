@@ -1,0 +1,4 @@
+server.name: netology-kibana
+server.host: 0.0.0.0
+elasticsearch.hosts: ["http://es-hot:9200"]
+telemetry.enabled: false
