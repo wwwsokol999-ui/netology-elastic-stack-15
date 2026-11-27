@@ -1,0 +1,18 @@
+filebeat.inputs:
+  - type: filestream
+    id: netology-docker-json
+    paths:
+      - /var/lib/docker/containers/*/*-json.log
+    parsers:
+      - container:
+          format: docker
+          stream: all
+    fields:
+      lab_input: docker
+    fields_under_root: true
+
+output.logstash:
+  hosts: ["logstash:5044"]
+
+logging.level: info
+logging.metrics.enabled: false
